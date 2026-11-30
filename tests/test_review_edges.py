@@ -1,0 +1,35 @@
+from tests.support import RadioCase
+
+
+class TestReviewEdges(RadioCase):
+    def test_late_cut_does_not_change_snapshot(self):
+        self.radio.freeze('A', [1, 2], ['interview', 'interview'])
+        self.radio.freeze('B', [1], ['intro'])
+        self.radio.install('fast', 'A', 20)
+        self.radio.install('slow', 'A', 20, 3)
+        self.radio.install('slow', 'B', 21)
+        self.radio.advance('fast', 21)
+        self.radio.advance('slow', 23)
+        waiting = self.radio.seal('first', 'A')
+        self.assertEqual(waiting['missing'], [{'feed': 'slow', 'source_no': 2}])
+        self.radio.report('first', status=404)
+        self.radio.seal('first', 'B', status=409)
+        self.radio.advance('slow', 24)
+        first = self.radio.seal('first', 'A')
+        row = first['rows'][1]
+        self.assertEqual(row['source']['source_no'], 2)
+        self.assertEqual(row['source']['origin'], '柳桥早间节目/街坊采访#4')
+        self.assertEqual(row['actual']['slow']['duration'], 2)
+        self.assertEqual(row['cuts'], [])
+        late = self.radio.cut('late', 'A', 2)
+        self.assertEqual(late['status'], 'too_late')
+        self.radio.restart()
+        self.assertEqual(self.radio.cut_status('late'), late)
+        self.assertEqual(self.radio.report('first'), first)
+        self.assertEqual(self.radio.seal('first', 'A'), first)
+        self.radio.seal('first', 'B', status=409)
+        second = self.radio.seal('second', 'A')
+        self.assertEqual(second['rows'][1]['cuts'], [late])
+        self.assertEqual(second['rows'][1]['actual'], row['actual'])
+        self.assertEqual(second['rows'][0]['cuts'], [])
+        self.radio.seal('missing', 'unknown', status=404)

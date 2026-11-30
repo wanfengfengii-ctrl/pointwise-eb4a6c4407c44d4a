@@ -1,0 +1,6 @@
+[
+  {"clip_id":"bed","origin":"值班素材库/片头与间奏#1","content":"audio:station-bed"},
+  {"clip_id":"intro","origin":"柳桥早间节目/导语#2","content":"audio:morning-intro"},
+  {"clip_id":"interview","origin":"柳桥早间节目/街坊采访#4","content":"audio:street-interview"},
+  {"clip_id":"outro","origin":"柳桥早间节目/片尾#1","content":"audio:morning-outro"}
+]

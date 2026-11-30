@@ -1,0 +1,11 @@
+{
+  "program_id": "A",
+  "start_tick": 100,
+  "delays": {"fast": 0, "slow": 3},
+  "segments": [
+    {"clip_id": "bed", "duration": 1, "repeat": 40},
+    {"clip_id": "intro", "duration": 2},
+    {"clip_id": "interview", "duration": 3},
+    {"clip_id": "outro", "duration": 1}
+  ]
+}
