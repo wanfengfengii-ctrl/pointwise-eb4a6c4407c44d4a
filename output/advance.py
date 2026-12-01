@@ -68,6 +68,9 @@ class FeedOutput:
     lock: RLock = field(default_factory=RLock, repr=False)
 
     def execute(self, action):
+        slot = action.slot
+        if self.lineup.get_installation(slot.program_id).is_trial:
+            raise PlaybackPending('shared-air trial slots only play through /shared-air')
         mode = self.controls.mode(action.slot.key)
         if mode == 'hold_action' and self.receipts.find_first(*action.slot.key) is None:
             raise PlaybackPending('queued action is held')
@@ -80,10 +83,12 @@ class FeedOutput:
 
     def replay(self, slot):
         with self.lock:
+            if self.lineup.get_installation(slot.program_id).is_trial:
+                raise PlaybackPending('shared-air trial slots cannot replay through the road queue')
             action = self.queue.load(slot)
             if action is None:
                 raise KeyError('slot has no queued action')
-            completed = self.receipts.completed_keys()
+            completed = self.receipts.completed_keys() | self.lineup.settled_keys()
             if slot.key not in completed:
                 due = next_due_slot(self.lineup.list_slots(), completed, slot.start_tick)
                 if due != slot:
@@ -105,11 +110,15 @@ class AdvanceResult:
 def advance_feed(feed, target_tick):
     with feed.lock:
         current = feed.clock.check_target(target_tick)
-        completed = feed.receipts.completed_keys()
+        completed = feed.receipts.completed_keys() | feed.lineup.settled_keys()
         slots = feed.lineup.list_slots()
         played = []
         while (slot := next_due_slot(slots, completed, target_tick)) is not None:
             action = feed.queue.stage(slot)
+            if feed.lineup.get_installation(slot.program_id).is_trial:
+                reached = max(current, slot.start_tick - 1)
+                feed.clock.save_tick(reached)
+                return AdvanceResult(reached, 'pending', played)
             try:
                 receipt, new = feed.execute(action)
             except PlaybackPending:

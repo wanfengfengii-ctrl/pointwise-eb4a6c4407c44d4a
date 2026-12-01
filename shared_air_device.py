@@ -6,7 +6,7 @@ from pathlib import Path
 
 from output.http import RadioRequestHandler, build_service, identifier, integer
 from schedule.clock import ClockRegression
-from storage import Database, MAX_INTEGER
+from storage import MAX_INTEGER
 
 
 class DeviceReplyLost(RuntimeError):
@@ -174,7 +174,8 @@ class SpeakerHandler(RadioRequestHandler):
             try:
                 return 200, speaker.deliver(operation_id)
             except DeviceReplyLost:
-                return 200, {'status': 'unknown'}
+                self.close_connection = True
+                raise
         raise ValueError('unknown simulator action')
 
 
@@ -182,8 +183,6 @@ def serve_with_speaker(data_directory, *, host='127.0.0.1', port=8765, fixtures=
     if host != '127.0.0.1':
         raise ValueError('radio service requires a loopback address')
     radio = build_service(data_directory, fixtures=fixtures)
-    radio.speaker = Speaker(Database(Path(data_directory) / 'speaker.sqlite3'))
-    radio.speaker.initialize()
     server = ThreadingHTTPServer((host, port), SpeakerHandler)
     server.radio = radio
     return server

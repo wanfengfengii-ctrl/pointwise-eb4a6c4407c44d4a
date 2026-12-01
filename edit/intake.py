@@ -5,10 +5,12 @@ class CutRequestConflict(RuntimeError):
     pass
 
 
-def request_cut(catalog, orders, coordinator, request_id, program_id, source_no):
+def request_cut(catalog, orders, coordinator, air_store, request_id, program_id, source_no):
     existing = orders.find_order(request_id)
     if existing is None:
         catalog.get_source(program_id, source_no)
+        if air_store.is_trial(program_id):
+            raise CutRequestConflict('shared-air trial programs do not accept ordinary cuts')
     elif (existing.program_id, existing.source_no) != (program_id, source_no):
         raise CutRequestConflict(f'request already bound: {request_id}')
     try:

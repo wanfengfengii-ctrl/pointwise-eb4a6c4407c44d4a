@@ -91,6 +91,14 @@ class OrderStore:
             ''')
             return [self._order(row) for row in rows]
 
+    def exists_for_program(self, program_id, connection=None):
+        if connection is None:
+            with self.database.transaction() as reader:
+                return self.exists_for_program(program_id, reader)
+        return connection.execute(
+            'SELECT 1 FROM cut_orders WHERE program_id = ? LIMIT 1', (program_id,)
+        ).fetchone() is not None
+
     def list_final_by_program(self, program_id):
         with self.database.transaction() as connection:
             rows = connection.execute('''

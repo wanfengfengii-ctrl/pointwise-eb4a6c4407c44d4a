@@ -6,6 +6,8 @@ from pathlib import Path
 from threading import RLock
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from air.service import AirConflict, SharedAirService
+from air.store import AirStore
 from edit.coordination import CutCoordinator
 from edit.intake import CutRequestConflict, get_cut_status, request_cut
 from edit.orders import OrderStore
@@ -38,8 +40,11 @@ class RadioService:
     orders: OrderStore
     coordinator: CutCoordinator
     reports: ReportStore
+    air_store: AirStore
+    air: SharedAirService
     desk_lock: RLock
     fixtures: bool
+    speaker: object = None
 
     @property
     def receipt_stores(self):
@@ -59,6 +64,8 @@ def build_service(data_directory, *, fixtures=False):
     orders.initialize()
     reports = ReportStore(desk)
     reports.initialize()
+    air_store = AirStore(desk)
+    air_store.initialize()
 
     feeds = {}
     for name in FEEDS:
@@ -74,9 +81,16 @@ def build_service(data_directory, *, fixtures=False):
         feeds[name] = FeedOutput(lineup, clock, queue, receipts, eligibility, controls)
     coordinator = CutCoordinator(orders, feeds)
     coordinator.resume_deliveries()
-    return RadioService(programs, ProgramCatalog(programs), feeds, orders, coordinator,
-                        reports, RLock(), fixtures)
 
+    from shared_air_device import Speaker
+    speaker = Speaker(Database(root / 'speaker.sqlite3'))
+    speaker.initialize()
+    service = RadioService(
+        programs, ProgramCatalog(programs), feeds, orders, coordinator, reports, air_store,
+        None, RLock(), fixtures, speaker,
+    )
+    service.air = SharedAirService(service.catalog, air_store, feeds, lambda: service.speaker)
+    return service
 
 def identifier(data, name):
     value = data.get(name)
@@ -123,7 +137,8 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
             return
         except KeyError as error:
             status, body = 404, {'error': str(error.args[0])}
-        except (ClockRegression, CutRequestConflict, InstallConflict, ProgramExists, ReportConflict) as error:
+        except (AirConflict, ClockRegression, CutRequestConflict, InstallConflict,
+                ProgramExists, ReportConflict) as error:
             status, body = 409, {'error': str(error)}
         except ValueError as error:
             status, body = 422, {'error': str(error)}
@@ -144,6 +159,16 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
                         return 200, get_cut_status(service.orders, service.coordinator, request_id)
                 case ('reviews', report_id):
                     return 200, service.reports.get_sealed(report_id)
+                case ('shared-air',):
+                    values = parse_qs(query, keep_blank_values=True)
+                    program_values = values.get('program_id', [])
+                    feed_values = values.get('feed', [])
+                    if len(program_values) != 1 or not program_values[0] \
+                            or len(feed_values) != 1 or not feed_values[0]:
+                        raise ValueError('provide exactly one program_id and feed')
+                    with service.desk_lock:
+                        return 200, service.air.status(program_values[0],
+                                                       require_feed(feed_values[0]))
                 case _:
                     raise KeyError('unknown endpoint')
 
@@ -154,21 +179,30 @@ class RadioRequestHandler(BaseHTTPRequestHandler):
             case ('feeds', name, 'programs'):
                 feed = service.feed(name)
                 with feed.lock:
-                    return 201, install_program(service.catalog, feed.lineup, feed.clock,
-                                                identifier(data, 'program_id'), integer(data, 'start_tick'),
-                                                integer(data, 'delay'))
+                    return 201, install_program(
+                        service.catalog, feed.lineup, feed.clock, service.air_store, service.orders,
+                        identifier(data, 'program_id'), integer(data, 'start_tick'),
+                        integer(data, 'delay'), data.get('shared_air'))
             case ('feeds', name, 'advance'):
                 return 200, advance_feed(service.feed(name), integer(data, 'target_tick')).to_dict()
             case ('cuts',):
                 with service.desk_lock:
                     return 200, request_cut(service.catalog, service.orders, service.coordinator,
-                                            identifier(data, 'request_id'), identifier(data, 'program_id'),
+                                            service.air_store, identifier(data, 'request_id'),
+                                            identifier(data, 'program_id'),
                                             integer(data, 'source_no', -MAX_INTEGER - 1))
             case ('reviews',):
                 with service.desk_lock:
-                    return 200, seal_review(service.catalog, service.receipt_stores, service.orders,
-                                            service.reports, identifier(data, 'report_id'),
+                    return 200, seal_review(service.catalog, service.receipt_stores, service.feeds,
+                                            service.orders, service.reports,
+                                            identifier(data, 'report_id'),
                                             identifier(data, 'program_id'))
+            case ('shared-air',):
+                with service.desk_lock:
+                    code, body = service.air.request(
+                        identifier(data, 'program_id'), require_feed(identifier(data, 'feed')),
+                        identifier(data, 'operation_id'))
+                    return code, body
             case ('controls',) if service.fixtures:
                 return 200, self._control(service, data)
             case _:

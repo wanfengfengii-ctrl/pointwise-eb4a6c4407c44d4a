@@ -5,7 +5,7 @@ from review.reports import ReportConflict
 from schedule.lineup import FEEDS
 
 
-def seal_review(catalog, receipt_stores, orders, reports, report_id, program_id):
+def seal_review(catalog, receipt_stores, feeds, orders, reports, report_id, program_id):
     bound_program = reports.program_for(report_id)
     if bound_program is not None and bound_program != program_id:
         raise ReportConflict(f'report already bound: {report_id}')
@@ -14,7 +14,12 @@ def seal_review(catalog, receipt_stores, orders, reports, report_id, program_id)
     if sealed is not None:
         return sealed
     actuals = {feed: list_played(catalog, receipt_stores, feed, program_id) for feed in FEEDS}
-    coverage = check_coverage(program_id, sources, actuals)
+    settled = {
+        feed: {source_no for (program, source_no) in feeds[feed].lineup.settled_keys()
+               if program == program_id}
+        for feed in FEEDS
+    }
+    coverage = check_coverage(program_id, sources, actuals, settled)
     identity = {'report_id': report_id, 'program_id': program_id}
     if not coverage.complete:
         return dict(identity, status='pending', missing=coverage.missing)
